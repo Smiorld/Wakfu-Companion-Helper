@@ -1,0 +1,36 @@
+name: Release Windows Helper
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify tag and build portable package
+        shell: pwsh
+        run: |
+          $version = (dotnet msbuild WakfuCompanion.csproj -nologo -getProperty:Version).Trim()
+          if ($LASTEXITCODE -ne 0 -or "v$version" -cne $env:GITHUB_REF_NAME) { throw 'Tag must match the project Version.' }
+          .\build-portable.ps1 -Output tmp/release
+          $zip = "WakfuCompanionHelper-v$version-win-x64.zip"
+          Compress-Archive -LiteralPath @('tmp/release/WakfuCompanion.exe', 'tmp/release/WakfuCompanionCleanup.exe') -DestinationPath $zip
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath SHA256SUMS.txt -Value "$hash  $zip" -Encoding ascii
+          "RELEASE_ZIP=$zip" >> $env:GITHUB_ENV
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME $env:RELEASE_ZIP SHA256SUMS.txt --verify-tag --title "Helper $env:GITHUB_REF_NAME" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
